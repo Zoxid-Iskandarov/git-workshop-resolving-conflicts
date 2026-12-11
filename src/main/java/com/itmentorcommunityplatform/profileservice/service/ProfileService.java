@@ -4,8 +4,15 @@ import com.itmentorcommunityplatform.profileservice.domain.Profile;
 import com.itmentorcommunityplatform.profileservice.domain.ProfileDetail;
 import com.itmentorcommunityplatform.profileservice.domain.type.ProfileDetailType;
 import com.itmentorcommunityplatform.profileservice.dto.event.ProjectCreatedEvent;
+import com.itmentorcommunityplatform.profileservice.dto.event.UserAuthenticatedEvent;
 import com.itmentorcommunityplatform.profileservice.dto.event.UserCreatedEvent;
-import com.itmentorcommunityplatform.profileservice.exception.ProfileNotFoundException;
+import com.itmentorcommunityplatform.profileservice.dto.request.ProfileUpdateRequestDto;
+import com.itmentorcommunityplatform.profileservice.dto.request.ProfileUpsertInternalRequestDto;
+import com.itmentorcommunityplatform.profileservice.dto.external.UserWithRolesResponseDto;
+import com.itmentorcommunityplatform.profileservice.dto.response.*;
+import com.itmentorcommunityplatform.profileservice.mapper.ProfileMapper;
+import com.itmentorcommunityplatform.profileservice.metrics.ProfileMetrics;
+import com.itmentorcommunityplatform.profileservice.repository.AchievementRepository;
 import com.itmentorcommunityplatform.profileservice.repository.ProfileRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +33,6 @@ import static com.itmentorcommunityplatform.profileservice.service.ProfileHelper
 public class ProfileService {
 
     private final ProfileRepository profileRepository;
-
     @Transactional
     public void createOrUpdateProfile(UserCreatedEvent event) {
         if (event == null || event.getTelegramUserId() == null) {
@@ -72,6 +78,105 @@ public class ProfileService {
             profileRepository.save(newProfile);
             log.info("Successfully created profile with telegramUserId: {}", telegramUserId);
         }
+    }
+
+
+    public ProfileWithAchievementsResponseDto getCurrentUserProfile(Long telegramUserId) {
+        return profileMetrics.getGetProfileTimer().record(() -> {
+            log.info("Fetching profile for telegramUserId: {}", telegramUserId);
+            try {
+                Profile profile = profileRepository.findByTelegramUserId(telegramUserId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found"));
+
+                List<Achievement> achievements = achievementRepository.findAllByProfileIdAndPubliclyVisibleTrue(profile.getId());
+
+                profileMetrics.getGetProfileSuccessCounter().increment();
+
+                return profileMapper.mapToProfileWithAchievementsDto(profile.getDetails(), achievements);
+
+            } catch (Exception e) {
+                profileMetrics.getGetProfileErrorCounter().increment();
+                throw e;
+            }
+        });
+    }
+
+    @Transactional
+    public ProfileWithAchievementsResponseDto updateCurrentProfile(Long telegramUserId, ProfileUpdateRequestDto dto, String telegramUsername) {
+        return profileMetrics.getGetProfileTimer().record(() -> {
+            try {
+                Map<String, String> newDetailsMap = dto.getDetails();
+                validateDetails(newDetailsMap);
+
+                if (telegramUsername != null && !telegramUsername.isBlank()) {
+                    newDetailsMap.put("telegram_url", "https://t.me/" + telegramUsername);
+                }
+
+                Profile profile = profileRepository.findByTelegramUserId(telegramUserId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found"));
+
+                List<Achievement> achievements = achievementRepository.findAllByProfileIdAndPubliclyVisibleTrue(profile.getId());
+
+                Set<ProfileDetail> mergedDetails = mergeProfileDetails(profile.getDetails(), newDetailsMap);
+                profile.setDetails(mergedDetails);
+
+                profileRepository.save(profile);
+                profileMetrics.getGetProfileSuccessCounter().increment();
+
+                return profileMapper.mapToProfileWithAchievementsDto(profile.getDetails(), achievements);
+
+            } catch (Exception e) {
+                profileMetrics.getGetProfileErrorCounter().increment();
+                throw e;
+            }
+        });
+    }
+
+    @Transactional
+    public boolean upsertProfile(ProfileUpsertInternalRequestDto dto) {
+
+        Long telegramUserId = dto.telegramUserId();
+        if (telegramUserId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'telegram_user_id' must be provided");
+        }
+
+        if (dto.details() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'details' must be provided");
+        }
+        Map<String, String> newDetailsMap = dto.details().getMap();
+        validateDetails(newDetailsMap);
+
+        Optional<Profile> foundProfile = profileRepository.findByTelegramUserId(telegramUserId);
+        boolean isNewProfile = foundProfile.isEmpty();
+
+        Set<ProfileDetail> existingDetails = foundProfile.map(Profile::getDetails).orElse(Collections.emptySet());
+
+        Set<ProfileDetail> mergedDetails = mergeProfileDetails(existingDetails, newDetailsMap);
+
+        Profile profile = Profile.builder()
+                .id(foundProfile.map(Profile::getId).orElse(null))
+                .telegramUserId(telegramUserId)
+                .details(mergedDetails)
+                .build();
+
+        profileRepository.save(profile);
+
+        return isNewProfile;
+    }
+
+    public ProfileWithTelegramIdResponseDto getProfileByGitHubUrl(String gitHubUrl) {
+
+        githubProfileUrlValidator.validate(gitHubUrl);
+
+        log.info("Searching profile by GitHub URL: {}", gitHubUrl);
+
+        Profile profile = profileRepository.findProfileByGitHubUrl(gitHubUrl)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Profile with URL: %s not found".formatted(gitHubUrl)
+                ));
+
+        return profileMapper.mapToProfileWithTelegramIdDto(profile.getTelegramUserId(), profile.getDetails());
     }
 
     @Transactional(readOnly = true)
