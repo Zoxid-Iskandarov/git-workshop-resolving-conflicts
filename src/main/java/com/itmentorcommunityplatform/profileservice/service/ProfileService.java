@@ -1,28 +1,29 @@
 package com.itmentorcommunityplatform.profileservice.service;
 
+import com.itmentorcommunityplatform.profileservice.domain.Achievement;
 import com.itmentorcommunityplatform.profileservice.domain.Profile;
 import com.itmentorcommunityplatform.profileservice.domain.ProfileDetail;
 import com.itmentorcommunityplatform.profileservice.domain.type.ProfileDetailType;
 import com.itmentorcommunityplatform.profileservice.dto.event.ProjectCreatedEvent;
-import com.itmentorcommunityplatform.profileservice.dto.event.UserAuthenticatedEvent;
 import com.itmentorcommunityplatform.profileservice.dto.event.UserCreatedEvent;
 import com.itmentorcommunityplatform.profileservice.dto.request.ProfileUpdateRequestDto;
 import com.itmentorcommunityplatform.profileservice.dto.request.ProfileUpsertInternalRequestDto;
-import com.itmentorcommunityplatform.profileservice.dto.external.UserWithRolesResponseDto;
-import com.itmentorcommunityplatform.profileservice.dto.response.*;
+import com.itmentorcommunityplatform.profileservice.dto.response.ProfileWithAchievementsResponseDto;
+import com.itmentorcommunityplatform.profileservice.dto.response.ProfileWithTelegramIdResponseDto;
+import com.itmentorcommunityplatform.profileservice.exception.ProfileNotFoundException;
 import com.itmentorcommunityplatform.profileservice.mapper.ProfileMapper;
 import com.itmentorcommunityplatform.profileservice.metrics.ProfileMetrics;
 import com.itmentorcommunityplatform.profileservice.repository.AchievementRepository;
 import com.itmentorcommunityplatform.profileservice.repository.ProfileRepository;
+import com.itmentorcommunityplatform.profileservice.validator.impl.GithubProfileUrlValidator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.itmentorcommunityplatform.profileservice.service.ProfileHelperService.mergeProfileDetails;
@@ -33,6 +34,12 @@ import static com.itmentorcommunityplatform.profileservice.service.ProfileHelper
 public class ProfileService {
 
     private final ProfileRepository profileRepository;
+    private final AchievementRepository achievementRepository;
+    private final ProfileMetrics profileMetrics;
+    private final ProfileMapper profileMapper;
+    private final ProfileHelperService profileHelperService;
+    private final GithubProfileUrlValidator githubProfileUrlValidator;
+
     @Transactional
     public void createOrUpdateProfile(UserCreatedEvent event) {
         if (event == null || event.getTelegramUserId() == null) {
@@ -106,7 +113,7 @@ public class ProfileService {
         return profileMetrics.getGetProfileTimer().record(() -> {
             try {
                 Map<String, String> newDetailsMap = dto.getDetails();
-                validateDetails(newDetailsMap);
+                profileHelperService.validateDetails(newDetailsMap);
 
                 if (telegramUsername != null && !telegramUsername.isBlank()) {
                     newDetailsMap.put("telegram_url", "https://t.me/" + telegramUsername);
@@ -144,7 +151,7 @@ public class ProfileService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'details' must be provided");
         }
         Map<String, String> newDetailsMap = dto.details().getMap();
-        validateDetails(newDetailsMap);
+        profileHelperService.validateDetails(newDetailsMap);
 
         Optional<Profile> foundProfile = profileRepository.findByTelegramUserId(telegramUserId);
         boolean isNewProfile = foundProfile.isEmpty();

@@ -1,6 +1,6 @@
 package com.itmentorcommunityplatform.profileservice.consumer;
 
-import com.itmentorcommunityplatform.profileservice.dto.event.UserAuthenticatedEvent;
+import com.itmentorcommunityplatform.profileservice.dto.request.ProfileUpsertInternalRequestDto;
 import com.itmentorcommunityplatform.profileservice.service.ProfileService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,13 +15,13 @@ public class UserAuthenticatedConsumer {
     private final ProfileService profileService;
 
     @KafkaListener(topics = "${spring.kafka.topic.auth-user-authenticated}", groupId = "profile-service-cg")
-    public void consumeUserAuthenticatedEvent(UserAuthenticatedEvent event) {
+    public void consumeUserAuthenticatedEvent(ProfileUpsertInternalRequestDto event) {
         log.info("Kafka Consumer: Received user authenticated event: {}", event);
         try {
             profileService.upsertProfile(event);
-            log.info("Kafka Consumer: Successfully processed event for user {}", event.getTelegramUserId());
+            log.info("Kafka Consumer: Successfully processed event for user {}", event.telegramUserId());
         } catch (Exception e) {
-            log.error("Kafka Consumer: Error processing event for user {}", event.getTelegramUserId(), e);
+            log.error("Kafka Consumer: Error processing event for user {}", event.telegramUserId(), e);
             throw e;
         }
     }
